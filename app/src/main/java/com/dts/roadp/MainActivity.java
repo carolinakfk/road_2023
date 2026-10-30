@@ -64,8 +64,8 @@ public class MainActivity extends PBase {
     //private String cs1, cs2, cs3, barcode;
 
     //Código con monto mínimo
-    private final String parNumVer = "10.0.10 / ";
-    private final String  parFechaVer = "17-04-2026";
+    private final String parNumVer = "10.0.14 / ";
+    private final String  parFechaVer = "30-10-2026";
     private final String parTipoVer = "ROAD PRD";
 
     //RUC Token00100833
@@ -558,7 +558,7 @@ public class MainActivity extends PBase {
 
             if (gl.debug) {
                 txtUser.setText("00110698");
-                txtPass.setText("inicio01");
+                txtPass.setText("satsu12345");
             }
 
         } catch (Exception e) {

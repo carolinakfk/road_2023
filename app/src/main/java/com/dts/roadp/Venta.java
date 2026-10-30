@@ -980,7 +980,16 @@ public class Venta extends PBase {
         if (rutatipo.equalsIgnoreCase("V")) {
             gl.umstock=app.umStock(prodid);
         }else {
-            gl.umstock=app.umStockPV(prodid);
+            //#CKFK20261030 fix(hh-preventa-umstock): normaliza solo Rosti en Preventa;
+            //Venta conserva la UM proveniente de P_STOCK/P_STOCKB.
+            String umStockPV=app.umStockPV(prodid);
+            gl.umstock=rutatipo.equalsIgnoreCase("P") ?app.umStockPVValidada(prodid):umStockPV;
+            if (umStockPV!=null && gl.umstock!=null &&
+                    !umStockPV.equalsIgnoreCase(gl.umstock)) {
+                addlog(new Object(){}.getClass().getEnclosingMethod().getName(),
+                        "UMSTOCK Preventa corregida de "+umStockPV+" a "+gl.umstock,
+                        "Producto "+prodid);
+            }
         }
 
         //#CKFK 20211221 Agregué esta validación para que no se guarde la UMSTOCK incorrecta
@@ -1281,7 +1290,11 @@ public class Venta extends PBase {
                     ins.add("EMPRESA",emp);
                     ins.add("UM",dt.getString(2));
                     ins.add("CANT",dt.getDouble(3));
-                    ins.add("UMSTOCK",dt.getString(2));
+                    //#CKFK20261030 fix(hh-preventa-umstock): al modificar una
+                    //Preventa solo Rosti usa UM_SALIDA; los demas usan la UM del inventario.
+                    String umStockPedido=rutatipo.equalsIgnoreCase("P")
+                            ?app.umStockPVValidada(dt.getString(0)):dt.getString(2);
+                    ins.add("UMSTOCK",umStockPedido);
                     ins.add("FACTOR",dt.getDouble(4));
                     ins.add("PRECIO",dt.getDouble(5));
                     ins.add("IMP",dt.getDouble(6));
