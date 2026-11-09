@@ -111,6 +111,13 @@ public class printZebraZPL extends printBase {
         msgAskPrint();
     }
 
+    @Override
+    public void printask(String fileName) {
+        hasCallback=false;
+        fname=fileName;errmsg="";exitprint=false;
+        msgAskPrint();
+    }
+
     public boolean print(String fileName) {
         hasCallback=false;
         fname=fileName;errmsg="";
