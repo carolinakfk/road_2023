@@ -1639,7 +1639,6 @@ public class ComWS extends PBase {
 
 				case "P_RUTA":
 					if (rc == 1) {
-						borraDatos();
 						throw new Exception("La ruta ingresada no es válida, ruta: " + ruta + ", no se puede continuar la carga de datos");
 					}
 					break;
@@ -1647,7 +1646,6 @@ public class ComWS extends PBase {
 				case "P_CLIENTE":
 					if (!cargasuper) {
 						if (rc == 1) {
-							borraDatos();
 							throw new Exception("No hay clientes definidos para esta ruta: " + ruta + ", no se puede continuar la carga de datos");
 						}
 					}
@@ -1655,19 +1653,16 @@ public class ComWS extends PBase {
 
 				case "P_PRODUCTO":
 					if (rc == 1) {
-						borraDatos();
 						throw new Exception("No hay productos definidos para esta ruta: " + ruta + ", no se puede continuar la carga de datos");
 					}
 					break;
 				case "P_PRODPRECIO":
 					if (rc == 1) {
-						borraDatos();
 						throw new Exception("No hay precios definidos para los productos de esta ruta:" + ruta + ", no se puede continuar la carga de datos");
 					}
 					break;
 				case "P_COREL":
 					if (rc == 1 && gl.rutatipo.equals("V")) {
-						borraDatos();
                         if (!pedidos)  throw new Exception("No hay correlativos definidos para esta ruta:" + ActRuta + ", no se puede continuar la carga de datos");
 					}
 					break;
@@ -1915,7 +1910,13 @@ public class ComWS extends PBase {
 			}
 
 			sitems=xr.split("\n");
-			rc=sitems.length;
+            rc=sitems.length;
+            if (value != null && !value.trim().isEmpty() && delcmd.startsWith("DELETE FROM ") &&
+                    !nombretabla.contains("checkLicence") && !nombretabla.contains("CARGA_SUPERVISOR")) {
+                if (rc < 3 || !sitems[1].replace("<string>", "").replace("</string>", "").trim().equals("#")) {
+                    throw new IllegalStateException("Respuesta de tabla incompleta o invalida: " + nombretabla);
+                }
+            }
 
 			s = "";
 
@@ -1943,7 +1944,6 @@ public class ComWS extends PBase {
 
 					case "P_RUTA":
 						if (rc==1){
-							borraDatos();
 							throw new Exception("La ruta ingresada no es válida, ruta: " + ruta + ", no se puede continuar la carga de datos");
 						}
 						break;
@@ -1951,7 +1951,6 @@ public class ComWS extends PBase {
 					case "P_CLIENTE":
 						if (!cargasuper) {
 							if (rc == 1) {
-								borraDatos();
 								throw new Exception("No hay clientes definidos para esta ruta: " + ruta + ", no se puede continuar la carga de datos");
 							}
 						}
@@ -1959,19 +1958,16 @@ public class ComWS extends PBase {
 
 					case "P_PRODUCTO":
 						if (rc==1){
-							borraDatos();
 							throw new Exception("No hay productos definidos para esta ruta: " + ruta + ", no se puede continuar la carga de datos");
 						}
 						break;
 					case "P_PRODPRECIO":
 						if (rc==1){
-							borraDatos();
 							throw new Exception("No hay precios definidos para los productos de esta ruta:" + ruta + ", no se puede continuar la carga de datos");
 						}
 						break;
 					case "P_COREL":
 						if (rc==1 && gl.rutatipo.equals("V")){
-							borraDatos();
 							if (!pedidos) throw new Exception("No hay correlativos definidos para esta ruta:" + ruta + ", no se puede continuar la carga de datos");
 						}
 						break;
@@ -2118,7 +2114,10 @@ public class ComWS extends PBase {
 		return null;
 	}
 
+    private String firewallBlockMessage;
+
 	public void callMethod(String methodName, Object... args) throws Exception {
+        firewallBlockMessage = null;
 		int mTimeOut=5000;
 		String mResult,line="";
 		URL mUrl = new URL(URL);
@@ -2157,11 +2156,29 @@ public class ComWS extends PBase {
 
 			int responsecode = ((HttpURLConnection) conn).getResponseCode();
 			String responsemsg = ((HttpURLConnection) conn).getResponseMessage();
+            if (responsecode >= 400) {
+                StringBuilder errorBody = new StringBuilder();
+                InputStream errorStream = ((HttpURLConnection) conn).getErrorStream();
+                if (errorStream != null) {
+                    try (InputStreamReader reader = new InputStreamReader(errorStream, "UTF-8")) {
+                        char[] buffer = new char[2048];
+                        int read;
+                        while (errorBody.length() < 131072 &&
+                                (read = reader.read(buffer, 0, Math.min(buffer.length, 131072 - errorBody.length()))) != -1) {
+                            errorBody.append(buffer, 0, read);
+                        }
+                    } catch (java.io.IOException readError) {
+                        Log.w("ROAD_LOAD", "HTTP_ERROR_BODY_UNAVAILABLE", readError);
+                    }
+                }
+                firewallBlockMessage = FirewallBlockMessage.fromHtml(errorBody.toString(), ActRuta, nombretabla, responsecode);
+                if (firewallBlockMessage != null) throw new Exception(firewallBlockMessage);
+            }
+
 
 			//#EJC20200702:Capturar excepcion de SQL (No se sabe el error pero sabemos que no se proceso)
 			if (responsecode==500) {
-				throw new Exception("Error 500: Esto es poco usual pero algún problema ocurrió del lado del motor de BD al ejecutar sentencia SQL: \n" +
-						"\n" + args[1].toString());
+				throw new Exception("HTTP 500: El servidor devolvio un error sin identificadores de bloqueo.");
 			}else if (responsecode!=299 && responsecode!=404) {
 
 				BufferedReader rd = new BufferedReader(new InputStreamReader(conn.getInputStream()));
@@ -3099,152 +3116,44 @@ public class ComWS extends PBase {
 		}
 	}
 
-	private boolean procesaDatos() {
-		Cursor DT;
-		BufferedWriter writer = null;
-		FileWriter wfile;
-		int rc, scomp, prn, jj;
-		int ejecutarhh = 0;
-		String s, val = "";
 
-    	ferr = "";
-		lblInfo.setText("Procesando tablas . . .");
+    private boolean procesandoCarga;
 
-		try {
+    private void publicaCarga(final String mensaje) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { lblInfo.setText(mensaje); }
+        });
+    }
 
-			rc = listItems.size();
-			reccnt = rc;
-			if (rc == 0) return true;
-
-            try {
-                //String fname = Environment.getExternalStorageDirectory() + "/roadcarga.txt";
-				String fname = new File( AppPaths.road(this),  "roadcarga.txt").getAbsolutePath();
-                wfile = new FileWriter(fname, false);
-                writer = new BufferedWriter(wfile);
-            } catch (IOException e) {}
-
-
-            fprog = "Procesando ...";
-			wsRtask.onProgressUpdate();
-
-			ConT=new BaseDatos(this);
-			dbT=ConT.getWritableDatabase();
-			ConT.vDatabase = dbT;
-			insT = ConT.Ins;
-
-			prn = 0;jj = 0;
-
-			try{
-
-				for (int i = 0; i < rc; i++) {
-
-					sql = listItems.get(i);
-					esql = sql;
-					sql = sql.replace("INTO VENDEDORES", "INTO P_VENDEDOR");
-					sql = sql.replace("INTO P_RAZONNOSCAN", "INTO P_CODNOLEC");
-					sql = sql.replace("INTO P_ENCABEZADO_REPORTESHH_II", "INTO P_ENCABEZADO_REPORTESHH");
-
-					try {
-						writer.write(sql);writer.write("\r\n");
-					} catch (Exception e) {
-					}
-				}
-
-				writer.close();
-
-			} catch (Exception ex){
-
-			}
-
-
-			dbT.beginTransaction();
-
-			for (int i = 0; i < rc; i++) {
-
-				sql = listItems.get(i);esql = sql;
-				sql = sql.replace("INTO VENDEDORES", "INTO P_VENDEDOR");
-				sql = sql.replace("INTO P_RAZONNOSCAN", "INTO P_CODNOLEC");
-				sql = sql.replace("INTO P_ENCABEZADO_REPORTESHH_II", "INTO P_ENCABEZADO_REPORTESHH");
-
-				try {
-					dbT = ConT.getWritableDatabase();
-					dbT.execSQL(sql);
-				} catch (Exception e) {
-					ferr += " " +e.getMessage();
-					addlog(new Object() {}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
-				}
-
-				try {
-					if (i % 10 == 0) {
-						fprog = "Procesando: " + i + " de: " + (rc - 1);
-						wsRtask.onProgressUpdate();SystemClock.sleep(20);
-					}
-				} catch (Exception e) {
-					ferr += " " +e.getMessage();
-					addlog(new Object() {}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
-				}
-			}
-
-            try {
-                writer.close();
-            } catch (Exception e) {
-                String ss=e.getMessage();
+    private void procesaDatos() {
+        if (procesandoCarga) return;
+        procesandoCarga = true;
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        new AsyncTask<Void, Void, Boolean>() {
+            @Override protected Boolean doInBackground(Void... ignored) { return guardaCarga(); }
+            @Override protected void onPostExecute(Boolean ok) {
+                try {
+                    if (Boolean.TRUE.equals(ok)) finalizaCarga();
+                    else cargaIncompleta(fstr);
+                } catch (Exception e) {
+                    cargaIncompleta("No se pudo finalizar: " + e.getMessage());
+                } finally {
+                    procesandoCarga = false;
+                    getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
             }
+        }.execute();
+    }
 
-			fprog = "Procesando: " + (rc - 1) + " de: " + (rc - 1);
-			wsRtask.onProgressUpdate();
-
-			/*
-			try {
-				dbT.execSQL("DELETE FROM P_STOCK_PVC");
-				sql = "INSERT INTO P_STOCK_PVC (CODIGO,CANT) SELECT CODIGO,CANT FROM P_STOCK_PV";
-				dbT.execSQL(sql);
-			} catch (Exception e) {
-				msgbox(new Object(){}.getClass().getEnclosingMethod().getName()+" . "+e.getMessage());
-			}
-			*/
-
-			if (modo_recepcion==1) {
-				Actualiza_FinDia();
-				encodeLicence();
-				//encodeLicenceRuta();
-				encodePrinters();
-				fechaCarga();
-				//SetStatusRecToTrans("1");
-			}
-
-			if (modo_recepcion==1 || modo_recepcion==2){
-				SetStatusRecToTrans("1");
-			}
-
-			if (modo_recepcion!=3){
-				fprog = "Documento de inventario recibido en BOF...";
-				wsRtask.onProgressUpdate();
-
-				//fechaCarga();
-				//Actualiza_Documentos();
-
-			}
-
-			dbT.setTransactionSuccessful();
-			dbT.endTransaction();
-
-			fprog = "Fin de actualización";wsRtask.onProgressUpdate();
-
-			scomp = 1;
-
-			try {
-				ConT.close();
-			} catch (Exception e) {
-				//addlog(new Object() {	}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
-			}
-
+    private void finalizaCarga() {
+        String s, val;
+        if (modo_recepcion == 1) setValoresRuta();
 			lblInfo.setText(" ");
 			s = "Recepción completa.";
 
 			if (modo_recepcion!=3 ){
 				try {
-					Cursor dt1 = Con.OpenDT(sql);
+					Cursor dt1;
 					sql = "SELECT VENTA FROM P_RUTA";
 					dt1 = Con.OpenDT(sql);
 					dt1.moveToFirst();
@@ -3308,25 +3217,177 @@ public class ComWS extends PBase {
 
 			//#AT20250811 Guardar fecha carga, se crea el registro.
 			SetBitacora(1);
+
+
+    }
+
+	private boolean guardaCarga() {
+		Cursor DT;
+		BufferedWriter writer = null;
+		FileWriter wfile;
+		int rc, scomp, prn, jj;
+		int ejecutarhh = 0;
+		String s, val = "";
+
+    	ferr = "";
+		publicaCarga("Procesando tablas...");
+
+		try {
+
+			rc = listItems.size();
+			reccnt = rc;
+			if (rc == 0) throw new IllegalStateException("No hay datos pendientes de carga");
+
+            try {
+                //String fname = Environment.getExternalStorageDirectory() + "/roadcarga.txt";
+				String fname = new File( AppPaths.road(this),  "roadcarga.txt").getAbsolutePath();
+                wfile = new FileWriter(fname, false);
+                writer = new BufferedWriter(wfile);
+            } catch (IOException e) {}
+
+
+            fprog = "Procesando ...";
+			publicaCarga(fprog);
+
+			ConT=new BaseDatos(this);
+			dbT=ConT.getWritableDatabase();
+			ConT.vDatabase = dbT;
+			insT = ConT.Ins;
+
+			prn = 0;jj = 0;
+
+			try{
+
+				for (int i = 0; i < rc; i++) {
+
+					sql = listItems.get(i);
+					esql = sql;
+					sql = sql.replace("INTO VENDEDORES", "INTO P_VENDEDOR");
+					sql = sql.replace("INTO P_RAZONNOSCAN", "INTO P_CODNOLEC");
+					sql = sql.replace("INTO P_ENCABEZADO_REPORTESHH_II", "INTO P_ENCABEZADO_REPORTESHH");
+
+					try {
+						writer.write(sql);writer.write("\r\n");
+					} catch (Exception e) {
+					}
+				}
+
+				writer.close();
+
+			} catch (Exception ex){
+
+			}
+
+
+			dbT.beginTransaction();
+            dbT.execSQL("CREATE TABLE IF NOT EXISTS P_TIPONEG (CODIGO TEXT, NOMBRE TEXT)");
+            dbT.execSQL("CREATE TABLE IF NOT EXISTS P_CATALOGO_PRODUCTO (CODIGO_PRODUCTO TEXT, ORDEN INTEGER)");
+            dbT.execSQL("CREATE TABLE IF NOT EXISTS P_PEDSUG (IDPEDIDOSUG INTEGER, RUTA TEXT, VENDEDOR TEXT, CLIENTE TEXT, PRODUCTO TEXT, CANTIDAD REAL, UNIDADMEDIDA TEXT, PESO REAL, UNIDADMEDIDAPESO TEXT, PRECIO REAL, TOTAL REAL, ORDEN INTEGER, ACIERTO INTEGER, FECHAGENERACION TEXT, FECHASISTEMA TEXT, USERAGR TEXT, FECHAAGR TEXT, USERMOD TEXT, FECHAMOD TEXT)");
+            dbT.execSQL("CREATE TABLE IF NOT EXISTS P_ULTIMOPRECIO (IDULTIMOPRECIO INTEGER, RUTA TEXT, CLIENTE TEXT, PRODUCTO TEXT, PRECIO REAL, FECHAGENERACION TEXT)");
+
+			for (int i = 0; i < rc; i++) {
+
+				sql = listItems.get(i);esql = sql;
+				sql = sql.replace("INTO VENDEDORES", "INTO P_VENDEDOR");
+				sql = sql.replace("INTO P_RAZONNOSCAN", "INTO P_CODNOLEC");
+				sql = sql.replace("INTO P_ENCABEZADO_REPORTESHH_II", "INTO P_ENCABEZADO_REPORTESHH");
+
+				try {
+					dbT = ConT.getWritableDatabase();
+					dbT.execSQL(sql);
+				} catch (Exception e) {
+					ferr += " " +e.getMessage();
+					addlog(new Object() {}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
+                    throw new IllegalStateException("No se pudo guardar una sentencia de la carga", e);
+				}
+
+				try {
+					if (i % 10 == 0) {
+						fprog = "Procesando: " + i + " de: " + (rc - 1);
+						publicaCarga(fprog);
+					}
+				} catch (Exception e) {
+					ferr += " " +e.getMessage();
+					addlog(new Object() {}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
+				}
+			}
+
+            try {
+                writer.close();
+            } catch (Exception e) {
+                String ss=e.getMessage();
+            }
+
+			fprog = "Procesando: " + (rc - 1) + " de: " + (rc - 1);
+			publicaCarga(fprog);
+
+			/*
+			try {
+				dbT.execSQL("DELETE FROM P_STOCK_PVC");
+				sql = "INSERT INTO P_STOCK_PVC (CODIGO,CANT) SELECT CODIGO,CANT FROM P_STOCK_PV";
+				dbT.execSQL(sql);
+			} catch (Exception e) {
+				msgbox(new Object(){}.getClass().getEnclosingMethod().getName()+" . "+e.getMessage());
+			}
+			*/
+
+
+			if (modo_recepcion==1) {
+				Actualiza_FinDia();
+				encodeLicence();
+				//encodeLicenceRuta();
+				encodePrinters();
+				fechaCarga();
+				//SetStatusRecToTrans("1");
+			}
+
+			if (modo_recepcion==1 || modo_recepcion==2){
+				SetStatusRecToTrans("1");
+			}
+
+			if (modo_recepcion!=3){
+				fprog = "Documento de inventario recibido en BOF...";
+				publicaCarga(fprog);
+
+				//fechaCarga();
+				//Actualiza_Documentos();
+
+			}
+
+			dbT.setTransactionSuccessful();
+			dbT.endTransaction();
+
+			fprog = "Fin de actualización";publicaCarga(fprog);
+
+			scomp = 1;
+
+			try {
+				ConT.close();
+			} catch (Exception e) {
+				//addlog(new Object() {	}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
+			}
+
 			return true;
 
 		} catch (Exception e) {
 			fprog = "Actualización incompleta";
-			wsRtask.onProgressUpdate();
+			publicaCarga(fprog);
 
 			try {
+                if (dbT != null && dbT.inTransaction()) dbT.endTransaction();
 				ConT.close();
 			} catch (Exception ee) {
 				sstr = e.getMessage();ferr += " " + sstr;
 			}
 
 			sstr = e.getMessage();ferr += " " + sstr + "\n" + sql;esql = sql;
+            fstr = "No se confirmo la carga. " + e.getMessage();
+            Log.e("ROAD_LOAD", "PROCESS_TABLES_FAILED", e);
 			addlog(new Object() {}.getClass().getEnclosingMethod().getName(), ferr, esql);
 
+			fstr = "No se confirmo la carga. " + e.getMessage();
 			return false;
 
-		}finally {
-			visibilidadBotones();
 		}
 
 	}
@@ -3521,37 +3582,21 @@ public class ComWS extends PBase {
 	}
 
 	private boolean borraDatos() {
-
-		try {
-
-			db.beginTransaction();
-
-			sql = "DELETE FROM P_RUTA";
-			db.execSQL(sql);
-			sql = "DELETE FROM P_PRODUCTO";
-			db.execSQL(sql);
-			sql = "DELETE FROM P_COREL";
-			db.execSQL(sql);
-			sql = "DELETE FROM P_PARAMEXT";
-			db.execSQL(sql);
-			sql = "DELETE FROM P_PRODPRECIO";
-			db.execSQL(sql);
-			sql = "DELETE FROM P_CLIENTE";
-			db.execSQL(sql);
-
-			db.setTransactionSuccessful();
-			db.endTransaction();
-
-		} catch (SQLException e) {
-			addlog(new Object() {
-			}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
-			db.endTransaction();
-			//mu.msgbox("Error : " + e.getMessage());
-			return false;
-		}
-
-		return true;
-	}
+        try {
+            db.beginTransaction();
+            for (String tabla : new String[]{"P_EMPRESA", "P_RUTA", "P_PRODUCTO", "P_COREL",
+                    "P_PARAMEXT", "P_PRODPRECIO", "P_CLIENTE"}) {
+                db.execSQL("DELETE FROM " + tabla);
+            }
+            db.setTransactionSuccessful();
+            return true;
+        } catch (Exception e) {
+            Log.e("ROAD_LOAD", "INITIAL_LOAD_CLEANUP_FAILED", e);
+            return false;
+        } finally {
+            if (db.inTransaction()) db.endTransaction();
+        }
+    }
 
 	//#EJC20181120: Inserta los documentos que bajaron a la HH
 	private boolean Actualiza_Documentos() {
@@ -4051,6 +4096,22 @@ public class ComWS extends PBase {
 					"FROM P_RUTA WHERE CODIGO = '" + ActRuta + "'";
 			return SQL;
 		}
+
+        if (TN.equalsIgnoreCase("P_CATALOGO_PRODUCTO")) {
+            return "SELECT CODIGO_PRODUCTO,ISNULL(ORDEN,0) AS ORDEN FROM P_CATALOGO_PRODUCTO";
+        }
+
+        if (TN.equalsIgnoreCase("P_PEDSUG")) {
+            return "SELECT ISNULL(IDPEDIDOSUG,0) AS IDPEDIDOSUG,RUTA,VENDEDOR,CLIENTE,PRODUCTO,ISNULL(CANTIDAD,0) AS CANTIDAD,UNIDADMEDIDA,ISNULL(PESO,0) AS PESO,UNIDADMEDIDAPESO,ISNULL(PRECIO,0) AS PRECIO,ISNULL(TOTAL,0) AS TOTAL,ISNULL(ORDEN,0) AS ORDEN,ISNULL(ACIERTO,0) AS ACIERTO,CONVERT(varchar(23),FECHAGENERACION,121) AS FECHAGENERACION,CONVERT(varchar(23),FECHASISTEMA,121) AS FECHASISTEMA,USERAGR,CONVERT(varchar(23),FECHAAGR,121) AS FECHAAGR,USERMOD,CONVERT(varchar(23),FECHAMOD,121) AS FECHAMOD FROM P_PEDSUG WHERE RUTA='" + ActRuta.replace("'", "''") + "'";
+        }
+
+        if (TN.equalsIgnoreCase("P_ULTIMOPRECIO")) {
+            return "SELECT ISNULL(IDULTIMOPRECIO,0) AS IDULTIMOPRECIO,RUTA,CLIENTE,PRODUCTO,ISNULL(PRECIO,0) AS PRECIO,CONVERT(varchar(23),FECHAGENERACION,121) AS FECHAGENERACION FROM P_ULTIMOPRECIO WHERE RUTA='" + ActRuta.replace("'", "''") + "'";
+        }
+
+		if (TN.equalsIgnoreCase("P_TIPONEG")) {
+            return "SELECT CODIGO,NOMBRE FROM P_TIPONEG";
+        }
 
 		if (TN.equalsIgnoreCase("P_BANCO")) {
 			SQL = "SELECT * FROM P_BANCO WHERE EMPRESA = '" + gEmpresa + "'";
@@ -4758,6 +4819,12 @@ public class ComWS extends PBase {
 	//region WS Recepcion Handling Methods
 
 	public void wsExecute() {
+        firewallBlockMessage = null;
+        idbg = "";
+        fterr = "";
+        sstr = "";
+        nombretabla = "";
+        reccnt = 0;
 		running = 1;
 		fstr = "No connect";
 		scon = 0;
@@ -4825,8 +4892,7 @@ public class ComWS extends PBase {
 				}
 
             } else {
-                lblInfo.setText(fstr);
-                mu.msgbox("Ocurrió error : \n" + fstr + " " + idbg + " (Registro: " + reccnt + ") ");
+                mostrarErrorRecepcion(fstr);
                 //mu.msgbox("::" + esql);
                 isbusy = 0;
                 barInfo.setVisibility(View.INVISIBLE);
@@ -4929,12 +4995,13 @@ public class ComWS extends PBase {
 	//region WS Recepcion por tabla
 
 	private class WSRec extends AsyncTask<String, Void, Void> {
+		private boolean tablaCorrecta;
 
 		@Override
 		protected Void doInBackground(String... params) {
 
 			try {
-				wsCargaTabla();
+				tablaCorrecta = wsCargaTabla();
 			} catch (Exception e) {
 				if (scon == 0) fstr = "No se puede conectar al web service : " + sstr;
 				Log.d("onPostExecute", e.getMessage());
@@ -4947,6 +5014,11 @@ public class ComWS extends PBase {
 		protected void onPostExecute(Void result) {
 			try {
                 // JP20211018
+                if (!tablaCorrecta) {
+                    cargaIncompleta(firewallBlockMessage != null ? firewallBlockMessage :
+                            "No se pudo descargar " + nombretabla + ". Revise la conexion y vuelva a recibir. " + fstr);
+                    return;
+                }
 			    if (modo_recepcion==1) {
                     wsCallback();
                 } else if (modo_recepcion==2) {
@@ -4971,17 +5043,44 @@ public class ComWS extends PBase {
 
 	}
 
-	public void wsCargaTabla() {
-		try {
-//        	if (nombretabla.contains("P_IMPRESORA")){
-//				fillTableImpresora();
-//			}else{
-			AddTable(nombretabla);
-//			}
-		} catch (Exception e) {
-			String ee=e.getMessage();
-		}
-	}
+	public boolean wsCargaTabla() {
+        // This is a progress step, not a server table.
+        if ("".equals(nombretabla) || "Procesando tablas ...".equals(nombretabla)) return true;
+        int pending = listItems.size();
+        try {
+            if (AddTable(nombretabla)) return true;
+        } catch (Exception e) {
+            fstr = "Fallo de descarga: " + e.getMessage();
+        }
+        while (listItems.size() > pending) listItems.remove(listItems.size() - 1);
+        Log.e("ROAD_LOAD", "DOWNLOAD_FAILED table=" + nombretabla);
+        return false;
+    }
+
+    private void mostrarErrorRecepcion(String motivo) {
+        lblInfo.setText("Recepcion incompleta");
+        String mensaje = firewallBlockMessage != null ? firewallBlockMessage :
+                FirewallBlockMessage.fromFailure(ActRuta, nombretabla, motivo);
+        mu.msgbox("Recepcion incompleta.\n\n" + mensaje);
+    }
+
+    private void cargaIncompleta(String motivo) {
+        isbusy = 0;
+        listItems.clear();
+        lblInfo.setText("Recepcion incompleta");
+        barInfo.setVisibility(View.INVISIBLE);
+        if (modo_recepcion == 1 && !borraDatos()) {
+            motivo += " No se pudieron limpiar las tablas principales; vuelva a intentar la recepcion.";
+        }
+        visibilidadBotones();
+        if (modo_recepcion == 1) {
+            lblRec.setVisibility(View.VISIBLE);
+            imgRec.setVisibility(View.VISIBLE);
+            lblRec.setEnabled(true);
+            imgRec.setEnabled(true);
+        }
+        mostrarErrorRecepcion(motivo);
+    }
 
 	public void wsCallback() {
 		boolean ejecutar=true;
@@ -5133,7 +5232,7 @@ public class ComWS extends PBase {
 				case 60:
 					nombretabla="P_MERPRODCOMP";break;
 				case 61:
-					nombretabla="P_PEDIDO_RECHAZADO";break;
+					nombretabla="";break; // P_PEDIDO_RECHAZADO excluded from reception.
 				case 62:
 					nombretabla="DS_PEDIDO";
 					break;
@@ -5187,7 +5286,6 @@ public class ComWS extends PBase {
 					procesaDatos();
 					//#AT 20220322 Se cambia el valor de las variables
 					//gl.permitir_cantidad_mayor, gl.permitir_producto_nuevo, gl.validar_posicion_georef
-					setValoresRuta();
 
 					ejecutar = false;
                     break;
@@ -8766,10 +8864,22 @@ public class ComWS extends PBase {
 		} catch (Exception e) {
 			addlog(new Object() {
 			}.getClass().getEnclosingMethod().getName(), e.getMessage(), sql);
-		}
-
-
-	}
+		} finally {
+            // A route without a completed reception must allow a new initial attempt.
+            if (isbusy == 0) {
+                try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM P_RUTA WHERE COALESCE(PARAM2, '') <> '1'", null)) {
+                    if (c.moveToFirst() && c.getLong(0) > 0) {
+                        lblRec.setVisibility(View.VISIBLE);
+                        imgRec.setVisibility(View.VISIBLE);
+                        lblRec.setEnabled(true);
+                        imgRec.setEnabled(true);
+                    }
+                } catch (Exception e) {
+                    Log.e("ROAD_LOAD", "RETRY_BUTTON_STATE_FAILED", e);
+                }
+            }
+        }
+    }
 
 	private void otrosParametros() {
 		try {

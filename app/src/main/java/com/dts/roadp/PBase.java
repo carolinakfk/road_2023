@@ -162,7 +162,7 @@ public class PBase extends Activity {
 		final String vmsg = msg;
 		final String vinfo = info;
 
-		final Handler handler = new Handler();
+		final Handler handler = new Handler(android.os.Looper.getMainLooper());
 		handler.postDelayed(new Runnable() {
 			@Override
 			public void run() {
