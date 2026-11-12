@@ -65,7 +65,7 @@ public class MainActivity extends PBase {
 
     //Código con monto mínimo
     private final String parNumVer = "10.0.15 / ";
-    private final String  parFechaVer = "06-11-2026";
+    private final String  parFechaVer = "09-11-2026";
     private final String parTipoVer = "ROAD PRD";
 
     //RUC Token00100833
