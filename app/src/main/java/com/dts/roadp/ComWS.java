@@ -5441,7 +5441,7 @@ public class ComWS extends PBase {
 				case 60:
 					nombretabla="P_MERPRODCOMP";break;
 				case 61:
-					nombretabla="P_PEDIDO_RECHAZADO";break;
+					nombretabla="";break; // P_PEDIDO_RECHAZADO excluded from reception.
 				case 62:
 					nombretabla="DS_PEDIDO";
 					break;
